@@ -678,7 +678,7 @@ def calculate_alpha0_dict(pmol, Rgrid, mesh, alpha0_input, PWAccuracy, Periodic,
             verbose=0
         )
         t_pmol, _ = test_cell.decontract_basis()
-        t_pmol._basis = modifyMolBasis(t_pmol._basis)
+        t_pmol._basis = primitiveBasisFromBas(t_pmol)
         t_mesh = t_pmol.mesh
         t_Rgrid = t_pmol.get_uniform_grids(mesh=t_mesh)
         alpha0_ref, alpha0_wf_ref = getAlpha0(t_pmol, t_Rgrid, t_mesh, Periodic=Periodic, tol=PWAccuracy)
@@ -832,6 +832,23 @@ def modifyMolBasis(bas):
             else:
                 result[atom].append(shell)
     
+    return result
+
+def primitiveBasisFromBas(pmol):
+    '''
+    Basis dict of a decontracted mol in the order of pmol._bas.
+
+    decontract_basis sorts the primitives (and ctr_coeff follows that order),
+    but leaves pmol._basis in the input order; mols rebuilt from _basis must
+    use the same primitive order as pmol._bas and ctr_coeff.
+    '''
+    result = {}
+    for atomI in range(pmol.natm):
+        label = pmol._atom[atomI][0]
+        if label in result:
+            continue
+        result[label] = [[int(pmol._bas[ib, 1]), [float(pmol.bas_exp(ib)[0]), 1.]]
+                         for ib in numpy.where(pmol._bas[:, 0] == atomI)[0]]
     return result
 
 def separateNuclearElectron(pmol, VPQRSArr, M_PQLarr, V_PQLarr, V_LMarr):

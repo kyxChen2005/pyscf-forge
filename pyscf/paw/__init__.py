@@ -38,7 +38,7 @@ def getPAWdata(mol,
 
     # uncontract basis
     pmol, ctr_coeff = mol.decontract_basis()
-    pmol._basis = PAWutils.modifyMolBasis(pmol._basis)
+    pmol._basis = PAWutils.primitiveBasisFromBas(pmol) # same primitive order as pmol._bas and ctr_coeff
     print(f"Time for decontract_basis: {time.time() - t_start:.4f}s")
     t_start = time.time()
 
