@@ -184,6 +184,54 @@ def _getNucShortRange(cell, omega, kpts=numpy.zeros((1,3))):
     vsr = builder._int_nuc_vloc(fakenuc)
     return numpy.asarray([pyscf.lib.unpack_tril(v) for v in vsr])
 
+def getWShortRange(cell, omega):
+    '''Short-range p dot Vnuc p at Gamma, including the G=0 correction.
+
+    omega contains one range-separation parameter per atom. Returns (nao, nao).
+    '''
+    from pyscf.pbc.df import aft, ft_ao
+    from pyscf.pbc.df.rsdf_builder import _RSNucBuilder, estimate_rcut
+
+    kpts = numpy.zeros((1,3))
+    W = numpy.zeros((cell.nao, cell.nao))
+    for w in numpy.unique(omega):
+        sub = cell.copy(deep=False)
+        sub._atm = cell._atm.copy()
+        sub._atm[omega != w, 0] = 0
+        builder = _RSNucBuilder(sub, kpts)
+        builder.exclude_dd_block = False
+        builder.build(omega=w)
+        builder.omega = w
+        fakenuc = aft._fake_nuc(sub, with_pseudo=False)
+        rcut_sr = estimate_rcut(builder.rs_cell, fakenuc, w, exclude_dd_block=False)
+        supmol = ft_ao.ExtendedMole.from_cell(builder.rs_cell, builder.bvk_kmesh, rcut_sr.max(), builder.verbose)
+        supmol.omega = -w
+        builder.supmol = supmol.strip_basis(rcut_sr)
+        W += pyscf.lib.unpack_tril(builder._int_nuc_vloc(fakenuc, 'int3c2e_pvp1')[0])
+
+    # G=0 part of p dot Vnuc p
+    nucbar = -numpy.pi/cell.vol * numpy.sum(cell.atom_charges()/omega**2)
+    W -= 2*nucbar*cell.pbc_intor('int1e_kin', hermi=1, kpts=kpts)[0]
+    return W
+
+
+def getWLongRangeAtom(pcell, atomI, omega):
+    '''One-atom long-range p dot Vnuc p in the original primitive AO order.
+
+    omega contains one range-separation parameter per atom of pcell.
+    '''
+    from pyscf.pbc.x2c.sfx2c1e import get_pnucp
+
+    # Slice the primitive arrays directly; rebuilding can reorder the AOs.
+    pmolAtom = pcell.copy(deep=False)
+    pmolAtom._atom = [pcell._atom[atomI]]
+    pmolAtom._atm = pcell._atm[atomI:atomI+1].copy()
+    pmolAtom._bas = pcell._bas[pcell._bas[:,0] == atomI]
+    pmolAtom._bas[:,0] = 0
+    W_PQ = get_pnucp(pyscf.pbc.df.GDF(pmolAtom))
+    W_PQ -= getWShortRange(pmolAtom, omega[atomI:atomI+1])
+    return W_PQ
+
 def obtainLocal2e(mol, pmol, Periodic, alpha0=None):
     '''One-center 2e integrals (PQ|RS) per atom; index 0 is the nucleus.
 

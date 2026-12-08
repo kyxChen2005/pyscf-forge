@@ -333,6 +333,61 @@ def getMPQLarrayAtom(atomI, CG, atoms, L, M, alpha, atomsG, LG, MG, alphaG, gmax
     # M_PQLarray[atomI][0, 1:4, 1:4] = M_002
 
 
+def getWMPQLarrayAtom(alpha, L, M, LG, MG, alpha0, gmax):
+    '''One-center p dot Vnuc p compensation moments in the mixed charge basis.'''
+    CG = ClebschGordan.RealCG
+    l1, l2 = L[:,None], L[None,:]
+    a1, a2 = alpha[:,None], alpha[None,:]
+    idx = L*L + L + M
+    idx1, idx2 = idx[:,None], idx[None,:]
+    NP_NQ = Basisnorm(a1, l1)*Basisnorm(a2, l2)
+
+    # Move the Laplacian of the product onto the moment weight
+    radial0 = a1*(2*l1+3) + a2*(2*l2+3)
+    radial2 = -2*(a1*a1 + a2*a2)
+    gamma0 = RadialNorm(a1+a2, l1+l2+2)
+    gamma2 = RadialNorm(a1+a2, l1+l2+4)
+    gamma4 = RadialNorm(a1+a2, l1+l2+6)
+    w0 = radial0*gamma0 + radial2*gamma2
+    w2 = radial0*gamma2 + radial2*gamma4
+
+    NC00 = numpy.sqrt(4*numpy.pi)*CG[idx1, idx2, 0]
+    NC20 = 4*numpy.sqrt(numpy.pi/5)*CG[idx1, idx2, 6]
+    NC22 = 4*numpy.sqrt(numpy.pi/15)*CG[idx1, idx2, 8]
+    b = NP_NQ[:,:,None]*numpy.stack([
+        w2*(2*NC00 + 3*NC22 - NC20)/6 + gamma0*NC00,
+        w2*(2*NC00 - 3*NC22 - NC20)/6 + gamma0*NC00,
+        w2*(NC00 + NC20)/3 + gamma0*NC00,
+        w0*NC00,
+    ], axis=-1)
+
+    N0 = Basisnorm(alpha0, 0)/numpy.sqrt(4*numpy.pi)
+    N2 = Basisnorm(alpha0, 2)
+    A0 = N0*I_func(alpha0, 2, 0, 0)
+    A1 = N2*I_func(alpha0, 4, 0, 0)
+    A2 = N2*I_func(alpha0, 2, 2, 0)
+    A3 = N0*I_func(alpha0, 0, 0, 0)
+    A4 = N2*I_func(alpha0, 2, 0, 0)
+    A = numpy.array([[A0, A1, A2, A2], [A0, A2, A1, A2],
+                     [A0, A2, A2, A1], [A3, A4, A4, A4]])
+    M_PQLcart = numpy.linalg.solve(A, b.reshape(-1,4).T).T.reshape(b.shape)
+
+    if gmax < 2:
+        return M_PQLcart
+
+    maskSph = numpy.ones(len(LG), dtype=bool)
+    maskSph[[0, 6, 8]] = False
+    LG, MG = LG[maskSph], MG[maskSph]
+    idxg = LG*LG + LG + MG
+    n = l1[:,:,None] + l2[:,:,None] + LG + 2
+    gamma = RadialNorm((a1+a2)[:,:,None], n)
+    gamma2 = RadialNorm((a1+a2)[:,:,None], n+2)
+    num = CG[idx1[:,:,None], idx2[:,:,None], idxg]*NP_NQ[:,:,None]
+    num *= radial0[:,:,None]*gamma + radial2[:,:,None]*gamma2
+    den = RadialNorm(alpha0, 2*LG+2)*Basisnorm(alpha0, LG)
+    return numpy.concatenate([M_PQLcart, num/den], axis=-1)
+
+
 def compensatingCharge(pmol, mol, alpha0, Rgrid, epsilon, Rb=None, Periodic = False):
     pmol = addSharpGTO2Atom(pmol)
     # assert(type(pmolNuc.basis) == dict)

@@ -548,3 +548,59 @@ def getNucPAWSmoothLocal(cell, mesh, aoOnR_tilde, PAWElecdata, PAWNucdata, Perio
         )
 
     return numpy.array([nuc])
+
+
+# PAW spin-free X2C nuclear matrix
+def getw_PAW(mydf):
+    '''Get p dot Vnuc p for the 3D Gamma-point PAW cell with range separation.'''
+    from .paw_1c import getWMPQLarrayAtom
+    from .paw_Integrals import getWLongRangeAtom, getWShortRange
+    from .vxc import smoothCell2
+
+    cell, pcell, mesh = mydf.cell, mydf.pcell, mydf.mesh
+    localIdx, F_Pmu, Ftilde_Pmu, _, _, _, V_LMarr, gridIdx, gOnR = mydf.PAWdata
+    _, M_PQLarrNuc, ZNucArr = mydf.PAWNucdata
+    omega = numpy.sqrt([mydf.alpha0[elem] for elem, coord in cell._atom])
+
+    Ng = numpy.prod(mesh)
+    dv = cell.vol/Ng
+    FF = getFormFactor(mesh, cell).reshape(mesh)
+    rhoR = numpy.zeros((Ng,))
+    for atomI in range(cell.natm):
+        update = smart_einsum('g,rg->r', M_PQLarrNuc[atomI], gOnR[atomI])*ZNucArr[atomI]
+        numpy.add.at(rhoR, gridIdx[atomI], update)
+    potential = numpy.fft.ifftn(FF * numpy.fft.fftn(rhoR.reshape(mesh))).real.flatten()
+
+    smoothCell = smoothCell2(cell, mydf.alpha0)
+    W = numpy.zeros((cell.nao, cell.nao))
+    for p0, p1 in pyscf.lib.prange(0, Ng, 8192):
+        daoOnR_tilde = smoothCell.pbc_eval_gto('GTOval_ip', mydf.Rgrid[p0:p1])
+        W += smart_einsum('xra,r,xrb->ab', daoOnR_tilde, potential[p0:p1], daoOnR_tilde)*dv
+
+    alpha, atoms, L, M = getAlphaAtomsL(pcell._bas, pcell._env)
+    atomsG, LG, MG = getAtomsL(mydf.gcell._bas, mydf.gcell._env)
+    gmax = 2*L.max()
+    atomW = {}
+    for atomI in range(cell.natm):
+        elem = cell._atom[atomI][0]
+        if elem not in atomW:
+            idx = atoms == atomI
+            idxg = atomsG == atomI
+            M_PQL = getWMPQLarrayAtom(alpha[idx], L[idx], M[idx], LG[idxg], MG[idxg],
+                                     mydf.alpha0[elem], gmax)
+
+            W_PQ = getWLongRangeAtom(pcell, atomI, omega)
+            atomW[elem] = W_PQ, M_PQL
+
+        W_PQ, M_PQL = atomW[elem]
+        # compnuc-compOnA minus the same-site interaction
+        zg2 = smart_einsum('r,rL->L', potential[gridIdx[atomI]], gOnR[atomI])*dv
+        zg2 -= smart_einsum('g,gL->L', M_PQLarrNuc[atomI], V_LMarr[atomI])*ZNucArr[atomI]
+        GL = W_PQ + smart_einsum('L,RSL->RS', zg2, M_PQL)
+        numpy.add.at(
+            W, numpy.ix_(localIdx[atomI], localIdx[atomI]),
+            smart_einsum('RS,Rm,Sn->mn', GL, F_Pmu[atomI], F_Pmu[atomI])
+            -smart_einsum('RS,Rm,Sn->mn', GL, Ftilde_Pmu[atomI], Ftilde_Pmu[atomI])
+        )
+
+    return numpy.array([W + getWShortRange(cell, omega)])
